@@ -13,6 +13,11 @@ from playwright.sync_api import sync_playwright
 
 
 def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], str | None]:
+    """Extract review records and the next page URL from a listing.
+
+    Record the film slug and resolve links relative to the listing URL.
+    Return None for the next page URL when the Older link is absent.
+    """
     soup = BeautifulSoup(html, "html.parser")
     collected_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     reviews = []
@@ -70,6 +75,11 @@ def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], s
 
 
 def collect(film: str, page_limit: int) -> None:
+    """Write distinct reviews for a film slug as JSON Lines to stdout.
+
+    Start at the newest reviews and follow Older links up to the page
+    limit. Report progress to stderr.
+    """
     listing_path = f"/film/{film}/reviews/"
     listing_url = f"https://letterboxd.com{listing_path}by/added/"
     visited_pages = set()
