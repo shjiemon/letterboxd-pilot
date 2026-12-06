@@ -19,15 +19,48 @@ Install the pilot’s dependencies into that environment:
 ## Run the pilot
 
 ```bash
-mkdir -p output
-./.venv/bin/python collect_reviews.py --film the-room --sort both --pages 2 > output/the-room-both-pilot.jsonl
+./.venv/bin/python collect_reviews.py --film the-room --sort both --pages 2
 ```
 
-`--film` accepts a Letterboxd film slug and defaults to `the-room`. `--sort` accepts `newest` (the default), `activity`, or `both`. `--pages` sets the maximum number of pages **per sort** and defaults to 20. The example requests two pages each of **Newest First** and **Review Activity**.
+For live collection, specify one Letterboxd film slug with `--film` or several with `--films` and a comma-separated list. `--sort` accepts `newest` (the default), `activity`, or `both`. `--pages` sets the maximum number of pages **per film and sort** and defaults to 20 for live collection. The example requests two pages each of **Newest First** and **Review Activity**.
 
-The script prints progress to the terminal and writes one JSON record per distinct review to the output file. In combined mode, a review that appears in both sorts has one record with both listing sources. If a request fails, the script reports the error and exits with a nonzero status. The output then contains the reviews collected before the failure.
+In an interactive terminal, the script saves reviews to a timestamped JSONL file in `output/`. The terminal shows progress, the final review count, and the file path. Use `--output FILE` to choose a new file, or `--output -` to write the records to stdout. Piping or redirecting stdout also keeps the existing JSONL behavior.
+
+The script retries temporary failures up to twice, including timeouts and HTTP 429 or 503 responses. It waits at least as long as a valid `Retry-After` value and stops if the server asks it to wait more than 60 seconds. An HTTP 403 or a Cloudflare browser challenge stops the run immediately. The script identifies challenges using the `cf-mitigated` response header. On failure, it reports the cause, exits with a nonzero status, and preserves the reviews collected so far.
+
+Each distinct review has one record. When a review appears in both sorts, its record lists both sources.
 
 On 6 December 2026, the [newest-first listing for The Room](https://letterboxd.com/film/the-room/reviews/by/added/page/256/) stopped offering an **Older** link at page 256. The site's [earliest-first listing](https://letterboxd.com/film/the-room/reviews/by/added-earliest/) shows entries going back years. Each sort provides a different selection of reviews.
+
+## Import pages saved in Chrome
+
+1. Make a subfolder under `saved-pages/` named after the film’s Letterboxd slug. For *The Room*, use `saved-pages/the-room/`.
+2. Open the film's **Newest First** or **Review Activity** listing in regular Chrome. Once you can see the reviews, press **Cmd+S** and save as **Webpage, HTML Only**.
+3. Use the actual sort and page number in the filename.
+
+```text
+saved-pages/
+  the-room/
+    newest-1.html
+    newest-2.html
+    activity-1.html
+    activity-2.html
+```
+
+```bash
+./.venv/bin/python collect_reviews.py --saved
+```
+
+`--saved` reads both sorts from every film folder with matching snapshots under `saved-pages/`. Use `--film` for one folder or `--films` for a comma-separated selection:
+
+```bash
+./.venv/bin/python collect_reviews.py --saved --film the-room
+./.venv/bin/python collect_reviews.py --saved --films the-room,twilight,cats
+```
+
+Use `--sort` to import one sort or `--pages` to limit the number of files per film and sort. To use another input directory, pass `--saved-pages DIR` and choose `--sort both` if you want both sorts. A multi-film run writes one JSONL file with the film slug in each record.
+
+The collector reads files in page order. It parses the same review fields, deduplicates by review URL, and records the sources from the filenames. It processes the files locally with zero network requests. The collection timestamp records when the files were parsed.
 
 ## Review data
 
