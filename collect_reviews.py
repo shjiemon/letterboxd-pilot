@@ -1,11 +1,12 @@
-"""Extract Letterboxd reviews from saved HTML and write them as JSON Lines."""
+"""Extract Letterboxd reviews from saved HTML and export JSON Lines and CSV."""
 
 import argparse
+import csv
 import json
 import re
 import sys
 from collections.abc import Iterator
-from contextlib import nullcontext
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
@@ -24,6 +25,12 @@ SORT_LABELS = {
 }
 DEFAULT_SAVED_PAGES = Path("saved-pages")
 FILM_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+CSV_REVIEW_FIELDS = (
+    "film_slug", "review_url", "watch_date", "review_added_at", "rating",
+    "film_heart", "rewatched", "review_likes", "review_comments", "review_text",
+    "text_truncated", "listing_url", "collected_at_utc",
+)
+CSV_FIELDS = (*CSV_REVIEW_FIELDS, "newest_listing_url", "activity_listing_url")
 
 
 def parse_count(value: str | None) -> int | None:
@@ -160,14 +167,27 @@ def iter_reviews(
             f"No saved pages for the requested sort in {film_directory}.")
 
 
+def write_review(
+    review: dict, destination: TextIO, csv_writer: csv.DictWriter | None
+) -> None:
+    """Write a review and flatten its listing sources for CSV when requested."""
+    print(json.dumps(review, ensure_ascii=False), file=destination)
+    if csv_writer is not None:
+        row = {field: review[field] for field in CSV_REVIEW_FIELDS}
+        row["newest_listing_url"] = review["listing_sources"].get("newest")
+        row["activity_listing_url"] = review["listing_sources"].get("activity")
+        csv_writer.writerow(row)
+
+
 def collect(
     film: str,
     page_limit: int | None,
     sort: str = "both",
     destination: TextIO | None = None,
     saved_pages: Path = DEFAULT_SAVED_PAGES,
+    csv_writer: csv.DictWriter | None = None,
 ) -> None:
-    """Write distinct reviews for a film as JSON Lines.
+    """Write distinct reviews for a film to the requested outputs.
 
     Apply the page limit to each requested sort and record the first
     listing where each sort surfaced the review. Report progress to stderr.
@@ -186,11 +206,11 @@ def collect(
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
             if sort != "both":
-                print(json.dumps(review, ensure_ascii=False), file=destination)
+                write_review(review, destination, csv_writer)
     finally:
         if sort == "both":
             for review in by_url.values():
-                print(json.dumps(review, ensure_ascii=False), file=destination)
+                write_review(review, destination, csv_writer)
         print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
 
 
@@ -206,7 +226,7 @@ def main() -> int:
     parser.add_argument("--sort", choices=(*SORT_PATHS, "both"), default="both",
                         help="listing order (default: %(default)s)")
     parser.add_argument("--output", metavar="FILE",
-                        help="JSONL file, or - for stdout (terminal default: output/)")
+                        help="paired JSONL and CSV files, or - for JSONL on stdout")
     saved_source = parser.add_mutually_exclusive_group()
     saved_source.add_argument("--saved", dest="saved_pages", action="store_const",
                               const=DEFAULT_SAVED_PAGES,
@@ -232,7 +252,8 @@ def main() -> int:
         parser.error("--pages must be at least 1")
 
     output_path = None
-    created_file = False
+    csv_path = None
+    created_files = False
     exit_code = 0
     try:
         if not films:
@@ -249,17 +270,30 @@ def main() -> int:
         elif args.output not in (None, "-"):
             output_path = Path(args.output).expanduser()
 
-        if output_path is not None:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output = output_path.open("x", encoding="utf-8")
-        else:
-            output = nullcontext(sys.stdout)
-        with output as destination:
-            created_file = output_path is not None
+        with ExitStack() as outputs:
+            destination = sys.stdout
+            csv_writer = None
+            if output_path is not None:
+                csv_path = output_path.with_suffix(".csv")
+                if output_path.suffix.lower() == ".csv":
+                    csv_path = output_path
+                    output_path = output_path.with_suffix(".jsonl")
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                destination = outputs.enter_context(output_path.open("x", encoding="utf-8"))
+                try:
+                    csv_file = outputs.enter_context(csv_path.open("x", encoding="utf-8", newline=""))
+                except (OSError, KeyboardInterrupt):
+                    destination.close()
+                    output_path.unlink()
+                    raise
+                created_files = True
+                csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+                csv_writer.writeheader()
+
             for index, film in enumerate(films, start=1):
                 if len(films) > 1:
                     print(f"{film} ({index}/{len(films)})", file=sys.stderr)
-                collect(film, page_limit, sort, destination, saved_pages)
+                collect(film, page_limit, sort, destination, saved_pages, csv_writer)
     except KeyboardInterrupt:
         print("Collection cancelled.", file=sys.stderr)
         exit_code = 130
@@ -268,9 +302,10 @@ def main() -> int:
         print(f"Collection stopped: {problem}", file=sys.stderr)
         exit_code = 1
 
-    if created_file:
+    if created_files:
         result = "Partial output" if exit_code else "Output"
-        print(f"{result}: {output_path}", file=sys.stderr)
+        print(f"{result} (JSONL): {output_path}", file=sys.stderr)
+        print(f"{result} (CSV): {csv_path}", file=sys.stderr)
     return exit_code
 
 
