@@ -1,4 +1,4 @@
-"""Collect public Letterboxd review cards and write one JSON object per line."""
+"""Extract Letterboxd reviews from saved HTML and write them as JSON Lines."""
 
 import argparse
 import json
@@ -7,15 +7,11 @@ import sys
 from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
-from time import sleep
 from typing import TextIO
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 
 SORT_PATHS = {
@@ -23,12 +19,8 @@ SORT_PATHS = {
     "activity": "activity"
 }
 SORT_LABELS = {"newest": "Newest First", "activity": "Review Activity"}
+DEFAULT_SAVED_PAGES = Path("saved-pages")
 FILM_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-RETRYABLE_STATUSES = {408, 429, 500, 502, 503, 504}
-RETRYABLE_NETWORK_ERROR = re.compile(
-    r"net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_TIMED_OUT|"
-    r"NETWORK_CHANGED|TIMED_OUT)\b"
-)
 
 
 def parse_count(value: str | None) -> int | None:
@@ -37,11 +29,10 @@ def parse_count(value: str | None) -> int | None:
     return int(match[0].replace(",", "")) if match else None
 
 
-def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], str | None]:
-    """Extract review records and the next page URL from a listing.
+def parse_listing(html: str, listing_url: str, film: str) -> list[dict]:
+    """Extract review records from a saved listing.
 
     Record the film slug and resolve links relative to the listing URL.
-    Return None for the next page URL when the listing has no next page.
     """
     soup = BeautifulSoup(html, "html.parser")
     collected_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -102,108 +93,7 @@ def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], s
             }
         )
 
-    next_link = soup.select_one("a.next[href]")
-    next_url = urljoin(
-        listing_url,
-        str(next_link["href"]),
-    ) if next_link else None
-
-    return reviews, next_url
-
-
-def retry_after_seconds(header: str | None) -> float:
-    """Read the server's requested delay in seconds or as an HTTP date."""
-    if not header:
-        return 0
-    header = header.strip()
-    try:
-        if header.isdecimal():
-            return int(header)
-        deadline = parsedate_to_datetime(header)
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
-        return max(0, (deadline - datetime.now(timezone.utc)).total_seconds())
-    except (TypeError, ValueError, OverflowError):
-        return 0
-
-
-def load_listing(page: Page, url: str, label: str) -> None:
-    """Load a page with up to two retries for temporary failures."""
-    for attempt in range(1, 4):
-        retry_after = None
-        try:
-            response = page.goto(url, wait_until="domcontentloaded", timeout=25000)
-        except PlaywrightTimeoutError:
-            problem = "timed out"
-        except PlaywrightError as error:
-            transient = RETRYABLE_NETWORK_ERROR.search(str(error))
-            if transient is None:
-                raise
-            problem = transient[0]
-        else:
-            if response is None:
-                problem = "no response"
-            else:
-                if response.header_value("cf-mitigated") == "challenge":
-                    raise RuntimeError(
-                        f"{label} received a Cloudflare browser challenge "
-                        f"(HTTP {response.status}, {url})."
-                    )
-                if response.ok:
-                    return
-                problem = f"HTTP {response.status}"
-                if response.status not in RETRYABLE_STATUSES:
-                    raise RuntimeError(f"{label} returned {problem} ({url}).")
-                retry_after = response.header_value("retry-after")
-
-        if attempt == 3:
-            raise RuntimeError(f"{label} failed after {attempt} attempts ({problem}, {url}).")
-        delay = max(2 ** attempt, retry_after_seconds(retry_after))
-        if delay > 60:
-            raise RuntimeError(f"{label} returned {problem} and requested a {delay:.0f}s wait.")
-        print(f"  {label} failed ({problem}). Retrying in {delay:.0f}s.", file=sys.stderr)
-        sleep(delay)
-
-
-def iter_listing_reviews(
-    page: Page, film: str, sort: str, page_limit: int
-) -> Iterator[dict]:
-    """Yield review records from one listing order up to the page limit."""
-    listing_path = f"/film/{film}/reviews/"
-    listing_url = f"https://letterboxd.com{listing_path}by/{SORT_PATHS[sort]}/"
-    visited_pages = set()
-    label = SORT_LABELS[sort]
-    cards_read = 0
-    print(f"{label}: page limit {page_limit}.", file=sys.stderr)
-
-    for page_number in range(1, page_limit + 1):
-        requested_url = urlsplit(listing_url)
-        if (
-            requested_url.scheme != "https"
-            or requested_url.netloc != "letterboxd.com"
-            or not requested_url.path.startswith(listing_path)
-            or listing_url in visited_pages
-        ):
-            raise RuntimeError(f"Unexpected pagination link: {listing_url}")
-        visited_pages.add(listing_url)
-
-        load_listing(page, listing_url, f"{label} page {page_number}")
-        reviews, next_url = parse_listing(page.content(), page.url, film)
-        if not reviews:
-            raise RuntimeError(
-                f"No review cards found at {page.url} ({page.title()})."
-            )
-
-        yield from reviews
-        cards_read += len(reviews)
-        if page_number == 1 or page_number % 5 == 0 or page_number == page_limit or next_url is None:
-            print(
-                f"  {label}: page {page_number}/{page_limit}, {cards_read} review cards.",
-                file=sys.stderr,
-            )
-        if next_url is None:
-            break
-        listing_url = next_url
+    return reviews
 
 
 def saved_listing_files(directory: Path, sort: str) -> list[tuple[int, Path]]:
@@ -235,51 +125,44 @@ def iter_saved_listing_reviews(
     base_url = f"https://letterboxd.com/film/{film}/reviews/by/{SORT_PATHS[sort]}/"
     for page_number, path in saved_listing_files(directory, sort)[:page_limit]:
         listing_url = base_url if page_number == 1 else f"{base_url}page/{page_number}/"
-        reviews, _ = parse_listing(path.read_text(encoding="utf-8-sig"), listing_url, film)
+        reviews = parse_listing(path.read_text(
+            encoding="utf-8-sig"), listing_url, film)
         if not reviews:
-            raise RuntimeError(f"No review cards found in {path}. Save the listing as HTML.")
+            raise RuntimeError(
+                f"No review cards found in {path}. Save the listing as HTML.")
         if any(f"/film/{film}/" not in urlsplit(review["review_url"]).path for review in reviews):
-            raise RuntimeError(f"{path} contains review links for a different film.")
+            raise RuntimeError(
+                f"{path} contains review links for a different film.")
 
         yield from reviews
-        print(f"  {SORT_LABELS[sort]}: {len(reviews)} review cards from {path.name}.", file=sys.stderr)
+        print(
+            f"  {SORT_LABELS[sort]}: {len(reviews)} review cards from {path.name}.", file=sys.stderr)
 
 
 def iter_reviews(
-    film: str, page_limit: int | None, sorts: tuple[str, ...], saved_pages: Path | None
+    film: str, page_limit: int | None, sorts: tuple[str, ...], saved_pages: Path
 ) -> Iterator[tuple[str, dict]]:
-    """Read each requested sort from the selected input source."""
-    if saved_pages is not None:
-        film_directory = saved_pages / film
-        if not film_directory.is_dir():
-            raise RuntimeError(f"Saved-page folder for {film} not found: {film_directory}")
-        found_reviews = False
-        for sort in sorts:
-            for review in iter_saved_listing_reviews(film_directory, film, sort, page_limit):
-                found_reviews = True
-                yield sort, review
-        if not found_reviews:
-            raise RuntimeError(f"No saved pages for the requested sort in {film_directory}.")
-        return
-
-    live_page_limit = page_limit if page_limit is not None else 20
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chrome", headless=False)
-        try:
-            page = browser.new_page()
-            for sort in sorts:
-                for review in iter_listing_reviews(page, film, sort, live_page_limit):
-                    yield sort, review
-        finally:
-            browser.close()
+    """Read the requested sorts from one film's saved-page folder."""
+    film_directory = saved_pages / film
+    if not film_directory.is_dir():
+        raise RuntimeError(
+            f"Saved-page folder for {film} not found: {film_directory}")
+    found_reviews = False
+    for sort in sorts:
+        for review in iter_saved_listing_reviews(film_directory, film, sort, page_limit):
+            found_reviews = True
+            yield sort, review
+    if not found_reviews:
+        raise RuntimeError(
+            f"No saved pages for the requested sort in {film_directory}.")
 
 
 def collect(
     film: str,
     page_limit: int | None,
-    sort: str = "newest",
+    sort: str = "both",
     destination: TextIO | None = None,
-    saved_pages: Path | None = None,
+    saved_pages: Path = DEFAULT_SAVED_PAGES,
 ) -> None:
     """Write distinct reviews for a film as JSON Lines.
 
@@ -294,7 +177,8 @@ def collect(
             review_url = review["review_url"]
             listing_url = review["listing_url"]
             if existing := by_url.get(review_url):
-                existing["listing_sources"].setdefault(listing_sort, listing_url)
+                existing["listing_sources"].setdefault(
+                    listing_sort, listing_url)
                 continue
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
@@ -315,33 +199,32 @@ def main() -> int:
     film_selection.add_argument("--films", metavar="SLUGS",
                                 help="comma-separated Letterboxd film slugs")
     parser.add_argument("--pages", type=int,
-                        help="maximum pages per sort (default: 20 live, all saved files offline)")
-    parser.add_argument("--sort", choices=(*SORT_PATHS, "both"),
-                        help="listing order (default: newest, or both with --saved)")
+                        help="maximum pages per sort and film (default: all saved files)")
+    parser.add_argument("--sort", choices=(*SORT_PATHS, "both"), default="both",
+                        help="listing order (default: %(default)s)")
     parser.add_argument("--output", metavar="FILE",
                         help="JSONL file, or - for stdout (terminal default: output/)")
     saved_source = parser.add_mutually_exclusive_group()
-    saved_source.add_argument("--saved", action="store_true",
-                              help="import film folders from saved-pages/")
+    saved_source.add_argument("--saved", dest="saved_pages", action="store_const",
+                              const=DEFAULT_SAVED_PAGES,
+                              help="use the default saved-pages/ folder")
     saved_source.add_argument("--saved-pages", type=Path, metavar="DIR",
                               help="read local HTML files from DIR/<film-slug>/")
+    parser.set_defaults(saved_pages=DEFAULT_SAVED_PAGES)
     args = parser.parse_args()
     page_limit = args.pages
-    sort = args.sort or ("both" if args.saved else "newest")
-    saved_pages = Path("saved-pages") if args.saved else args.saved_pages
-    if saved_pages is not None:
-        saved_pages = saved_pages.expanduser()
+    sort = args.sort
+    saved_pages = args.saved_pages.expanduser()
 
     films = []
     if args.films is not None:
-        films = list(dict.fromkeys(slug.strip() for slug in args.films.split(",")))
+        films = list(dict.fromkeys(slug.strip()
+                     for slug in args.films.split(",")))
     elif args.film is not None:
         films = [args.film.strip()]
     for film in films:
         if not FILM_SLUG.fullmatch(film):
             parser.error(f"Invalid Letterboxd film slug: {film!r}")
-    if not films and saved_pages is None:
-        parser.error("Live collection requires --film SLUG or --films SLUGS.")
     if page_limit is not None and page_limit < 1:
         parser.error("--pages must be at least 1")
 
@@ -349,15 +232,17 @@ def main() -> int:
     created_file = False
     exit_code = 0
     try:
-        if saved_pages is not None and not films:
+        if not films:
             films = discover_saved_films(saved_pages, sort)
             if not films:
-                raise RuntimeError(f"No film folders with matching saved pages in {saved_pages}.")
+                raise RuntimeError(
+                    f"No film folders with matching saved pages in {saved_pages}.")
 
         if args.output is None and sys.stdout.isatty():
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             output_label = films[0] if len(films) == 1 else "films"
-            output_path = Path("output") / f"{output_label}-{sort}-{timestamp}.jsonl"
+            output_path = Path("output") / \
+                f"{output_label}-{sort}-{timestamp}.jsonl"
         elif args.output not in (None, "-"):
             output_path = Path(args.output).expanduser()
 
@@ -375,7 +260,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("Collection cancelled.", file=sys.stderr)
         exit_code = 130
-    except (OSError, PlaywrightError, RuntimeError) as error:
+    except (OSError, RuntimeError) as error:
         problem = str(error).partition("\n")[0] or type(error).__name__
         print(f"Collection stopped: {problem}", file=sys.stderr)
         exit_code = 1

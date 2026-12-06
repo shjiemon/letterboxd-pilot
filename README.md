@@ -1,38 +1,22 @@
 # Letterboxd review collector
 
-This pilot collects public Letterboxd reviews of *The Room* (2003) for a project on how reviewers express enjoyment of films in Letterboxd’s [Low Rated, Most Loved list](https://letterboxd.com/crew/list/low-rated-most-loved-top-50-by-highest-total/). Playwright opens the review listings in Chrome and follows their **Older** or **Next** links. Beautiful Soup extracts the information shown on each review card.
+This project examines how reviewers express enjoyment of films in Letterboxd’s [Low Rated, Most Loved list](https://letterboxd.com/crew/list/low-rated-most-loved-top-50-by-highest-total/). Save the review listings in Chrome, then use the collector to extract the review cards from those files with Beautiful Soup.
 
 ## Setup
 
-Use Python 3.11 or later and an installed copy of Google Chrome. From the project folder, create a virtual environment if you need one:
+Use Python 3.11 or later. From the project folder, create a virtual environment if you need one:
 
 ```bash
 python3 -m venv .venv
 ```
 
-Install the pilot’s dependencies into that environment:
+Install Beautiful Soup into that environment:
 
 ```bash
-./.venv/bin/python -m pip install "beautifulsoup4==4.15.0" "playwright==1.65.3"
+./.venv/bin/python -m pip install "beautifulsoup4==4.15.0"
 ```
 
-## Run the pilot
-
-```bash
-./.venv/bin/python collect_reviews.py --film the-room --sort both --pages 2
-```
-
-For live collection, specify one Letterboxd film slug with `--film` or several with `--films` and a comma-separated list. `--sort` accepts `newest` (the default), `activity`, or `both`. `--pages` sets the maximum number of pages **per film and sort** and defaults to 20 for live collection. The example requests two pages each of **Newest First** and **Review Activity**.
-
-In an interactive terminal, the script saves reviews to a timestamped JSONL file in `output/`. The terminal shows progress, the final review count, and the file path. Use `--output FILE` to choose a new file, or `--output -` to write the records to stdout. Piping or redirecting stdout also keeps the existing JSONL behavior.
-
-The script retries temporary failures up to twice, including timeouts and HTTP 429 or 503 responses. It waits at least as long as a valid `Retry-After` value and stops if the server asks it to wait more than 60 seconds. An HTTP 403 or a Cloudflare browser challenge stops the run immediately. The script identifies challenges using the `cf-mitigated` response header. On failure, it reports the cause, exits with a nonzero status, and preserves the reviews collected so far.
-
-Each distinct review has one record. When a review appears in both sorts, its record lists both sources.
-
-On 6 December 2026, the [newest-first listing for The Room](https://letterboxd.com/film/the-room/reviews/by/added/page/256/) stopped offering an **Older** link at page 256. The site's [earliest-first listing](https://letterboxd.com/film/the-room/reviews/by/added-earliest/) shows entries going back years. Each sort provides a different selection of reviews.
-
-## Import pages saved in Chrome
+## Save review pages in Chrome
 
 1. Make a subfolder under `saved-pages/` named after the film’s Letterboxd slug. For *The Room*, use `saved-pages/the-room/`.
 2. Open the film's **Newest First** or **Review Activity** listing in regular Chrome. Once you can see the reviews, press **Cmd+S** and save as **Webpage, HTML Only**.
@@ -47,20 +31,21 @@ saved-pages/
     activity-2.html
 ```
 
-```bash
-./.venv/bin/python collect_reviews.py --saved
-```
+## Run the collector
 
-`--saved` reads both sorts from every film folder with matching snapshots under `saved-pages/`. Use `--film` for one folder or `--films` for a comma-separated selection:
+With no options, the collector imports every film folder with snapshots under `saved-pages/`. Use `--film` for one folder or `--films` for a comma-separated selection:
 
 ```bash
-./.venv/bin/python collect_reviews.py --saved --film the-room
-./.venv/bin/python collect_reviews.py --saved --films the-room,twilight,cats
+./.venv/bin/python collect_reviews.py
+./.venv/bin/python collect_reviews.py --film the-room
+./.venv/bin/python collect_reviews.py --films the-room,twilight,cats
 ```
 
-Use `--sort` to import one sort or `--pages` to limit the number of files per film and sort. To use another input directory, pass `--saved-pages DIR` and choose `--sort both` if you want both sorts. A multi-film run writes one JSONL file with the film slug in each record.
+The collector reads both sorts by default. Use `--sort newest` or `--sort activity` to import one sort and `--pages` to limit the number of files per film and sort. Use `--saved-pages DIR` for a different input directory. The `--saved` option selects the default `saved-pages/` folder.
 
-The collector reads files in page order. It parses the same review fields, deduplicates by review URL, and records the sources from the filenames. It processes the files locally with zero network requests. The collection timestamp records when the files were parsed.
+In an interactive terminal, the collector writes one timestamped JSONL file to `output/` and prints the review count and file path. Use `--output FILE` to choose a new file or `--output -` to write to stdout. Piping or redirecting stdout also writes JSONL there.
+
+The collector processes files locally in page order. It deduplicates by review URL and records both listing sources when a review appears in both sorts. The collection timestamp records when the files were parsed.
 
 ## Review data
 
@@ -76,4 +61,4 @@ The collector reads files in page order. It parses the same review fields, dedup
 | `listing_url`, `collected_at_utc` | First source listing and collection timestamp |
 | `listing_sources` | Mapping from each sort that surfaced the review to its listing page URL |
 
-The initial test returned 24 distinct reviews from two pages of *The Room*. Two cards displayed truncated text. The script reads the listings, so those records contain the visible preview. Generated review files in `output/` are ignored by Git.
+When a saved review card shows a preview, its record contains the preview text. Git ignores the snapshots in `saved-pages/` and the generated JSONL files in `output/`.
