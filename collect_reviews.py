@@ -18,7 +18,10 @@ SORT_PATHS = {
     "newest": "added",
     "activity": "activity"
 }
-SORT_LABELS = {"newest": "Newest First", "activity": "Review Activity"}
+SORT_LABELS = {
+    "newest": "Newest First",
+    "activity": "Review Activity"
+}
 DEFAULT_SAVED_PAGES = Path("saved-pages")
 FILM_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
