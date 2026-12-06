@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["beautifulsoup4==4.15.0", "playwright==1.65.3"]
-# ///
 """Collect public Letterboxd review cards and write one JSON object per line."""
 
 import argparse
@@ -45,7 +41,10 @@ def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], s
         reviews.append(
             {
                 "film_slug": film,
-                "review_url": urljoin(listing_url, link["href"]),
+                "review_url": urljoin(
+                    listing_url,
+                    link["href"]  # pyright: ignore[reportArgumentType]
+                ),
                 "watch_date": watch_date["datetime"] if watch_date else None,
                 "rating": rating,
                 "film_heart": card.select_one("svg.inline-liked") is not None,
@@ -62,7 +61,11 @@ def parse_listing(html: str, listing_url: str, film: str) -> tuple[list[dict], s
          if a.get_text(" ", strip=True) == "Older"),
         None,
     )
-    next_url = urljoin(listing_url, older_link["href"]) if older_link else None
+    next_url = urljoin(
+        listing_url,
+        older_link["href"]  # pyright: ignore[reportArgumentType]
+    ) if older_link else None
+
     return reviews, next_url
 
 
