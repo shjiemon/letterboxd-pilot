@@ -15,22 +15,35 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 
+DEFAULT_SAVED_PAGES = Path("saved-pages")
+FILM_SLUG_REGEX = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
 SORT_PATHS = {
     "newest": "added",
     "activity": "activity"
 }
+
 SORT_LABELS = {
     "newest": "Newest First",
     "activity": "Review Activity"
 }
-DEFAULT_SAVED_PAGES = Path("saved-pages")
-FILM_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-CSV_REVIEW_FIELDS = (
-    "film_slug", "review_url", "watch_date", "review_added_at", "rating",
-    "film_heart", "rewatched", "review_likes", "review_comments", "review_text",
-    "text_truncated", "listing_url", "collected_at_utc",
+
+# the CSV fields for the reviews, in order
+CSV_FIELDS = (
+    "film_slug",
+    "review_url",
+    "watch_date",
+    "review_added_at",
+    "rating",
+    "film_heart",
+    "rewatched",
+    "review_likes",
+    "review_comments",
+    "review_text",
+    "text_truncated",
+    "listing_url",
+    "collected_at_utc",
 )
-CSV_FIELDS = (*CSV_REVIEW_FIELDS, "newest_listing_url", "activity_listing_url")
 
 
 def parse_count(value: str | None) -> int | None:
@@ -123,7 +136,7 @@ def discover_saved_films(directory: Path, sort: str) -> list[str]:
         folder.name
         for folder in sorted(directory.iterdir())
         if folder.is_dir()
-        and FILM_SLUG.fullmatch(folder.name)
+        and FILM_SLUG_REGEX.fullmatch(folder.name)
         and any(saved_listing_files(folder, order) for order in sorts)
     ]
 
@@ -170,12 +183,10 @@ def iter_reviews(
 def write_review(
     review: dict, destination: TextIO, csv_writer: csv.DictWriter | None
 ) -> None:
-    """Write a review and flatten its listing sources for CSV when requested."""
+    """Write a review to JSON Lines and include the selected fields in CSV."""
     print(json.dumps(review, ensure_ascii=False), file=destination)
     if csv_writer is not None:
-        row = {field: review[field] for field in CSV_REVIEW_FIELDS}
-        row["newest_listing_url"] = review["listing_sources"].get("newest")
-        row["activity_listing_url"] = review["listing_sources"].get("activity")
+        row = {field: review[field] for field in CSV_FIELDS}
         csv_writer.writerow(row)
 
 
@@ -206,11 +217,13 @@ def collect(
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
             if sort != "both":
-                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
+                # pyright: ignore[reportArgumentType]
+                write_review(review, destination, csv_writer)
     finally:
         if sort == "both":
             for review in by_url.values():
-                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
+                # pyright: ignore[reportArgumentType]
+                write_review(review, destination, csv_writer)
         print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
 
 
@@ -246,7 +259,7 @@ def main() -> int:
     elif args.film is not None:
         films = [args.film.strip()]
     for film in films:
-        if not FILM_SLUG.fullmatch(film):
+        if not FILM_SLUG_REGEX.fullmatch(film):
             parser.error(f"Invalid Letterboxd film slug: {film!r}")
     if page_limit is not None and page_limit < 1:
         parser.error("--pages must be at least 1")
@@ -279,9 +292,11 @@ def main() -> int:
                     csv_path = output_path
                     output_path = output_path.with_suffix(".jsonl")
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-                destination = outputs.enter_context(output_path.open("x", encoding="utf-8"))
+                destination = outputs.enter_context(
+                    output_path.open("x", encoding="utf-8"))
                 try:
-                    csv_file = outputs.enter_context(csv_path.open("x", encoding="utf-8", newline=""))
+                    csv_file = outputs.enter_context(
+                        csv_path.open("x", encoding="utf-8", newline=""))
                 except (OSError, KeyboardInterrupt):
                     destination.close()
                     output_path.unlink()
@@ -293,7 +308,8 @@ def main() -> int:
             for index, film in enumerate(films, start=1):
                 if len(films) > 1:
                     print(f"{film} ({index}/{len(films)})", file=sys.stderr)
-                collect(film, page_limit, sort, destination, saved_pages, csv_writer)
+                collect(film, page_limit, sort, destination,
+                        saved_pages, csv_writer)
     except KeyboardInterrupt:
         print("Collection cancelled.", file=sys.stderr)
         exit_code = 130
