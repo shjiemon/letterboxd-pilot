@@ -61,6 +61,6 @@ The collector processes files locally in page order. It deduplicates by review U
 | `listing_url`, `collected_at_utc` | First source listing and collection timestamp |
 | `listing_sources` | Mapping from each sort that surfaced the review to its listing page URL |
 
-In CSV, the listing sources appear in separate `newest_listing_url` and `activity_listing_url` columns. Missing values appear as empty cells.
+The CSV includes the review permalink (`review_url`) and the first listing where it appeared (`listing_url`). The full `listing_sources` mapping is available in JSONL. Missing CSV values appear as empty cells.
 
 When a saved review card shows a preview, its record contains the preview text. Git ignores the snapshots in `saved-pages/` and the generated files in `output/`.
