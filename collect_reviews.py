@@ -216,14 +216,12 @@ def collect(
                 continue
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
-            if sort != "both":
-                # pyright: ignore[reportArgumentType]
-                write_review(review, destination, csv_writer)
+            if sort != "both":                
+                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
     finally:
         if sort == "both":
             for review in by_url.values():
-                # pyright: ignore[reportArgumentType]
-                write_review(review, destination, csv_writer)
+                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
         print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
 
 
