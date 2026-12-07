@@ -225,7 +225,8 @@ def collect(
         print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Define the command-line options and their defaults."""
     parser = argparse.ArgumentParser(description=__doc__)
     film_selection = parser.add_mutually_exclusive_group()
     film_selection.add_argument("--film", metavar="SLUG",
@@ -245,6 +246,11 @@ def main() -> int:
     saved_source.add_argument("--saved-pages", type=Path, metavar="DIR",
                               help="read local HTML files from DIR/<film-slug>/")
     parser.set_defaults(saved_pages=DEFAULT_SAVED_PAGES)
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
     args = parser.parse_args()
     page_limit = args.pages
     sort = args.sort
@@ -282,7 +288,7 @@ def main() -> int:
             output_path = Path(args.output).expanduser()
 
         with ExitStack() as outputs:
-            destination = sys.stdout
+            destination = sys.stdout  # Default to JSONL on stdout.
             csv_writer = None
             if output_path is not None:
                 csv_path = output_path.with_suffix(".csv")
@@ -297,7 +303,7 @@ def main() -> int:
                         csv_path.open("x", encoding="utf-8", newline=""))
                 except (OSError, KeyboardInterrupt):
                     destination.close()
-                    output_path.unlink()
+                    output_path.unlink()  # Remove the JSONL file if opening the CSV failed.
                     raise
                 created_files = True
                 csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
