@@ -240,7 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sort", choices=(*SORT_PATHS, "both"), default="both",
                         help="listing order (default: %(default)s)")
     parser.add_argument("--output", metavar="FILE",
-                        help="paired JSONL and CSV files, or - for JSONL on stdout")
+                        help="base filename for timestamped JSONL and CSV, or - for JSONL on stdout")
     saved_source = parser.add_mutually_exclusive_group()
     saved_source.add_argument("--saved", dest="saved_pages", action="store_const",
                               const=DEFAULT_SAVED_PAGES,
@@ -268,11 +268,10 @@ def parse_film_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 
 
 def construct_output_filename_and_path(sort: str, films: list[str]) -> Path:
-    """Construct the timestamped JSONL output path for the selected films."""
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    """Construct the default JSONL base path for the selected films."""
     output_label = films[0] if len(films) == 1 else "films"
     output_path = Path("output") / \
-        f"{output_label}-{sort}-{timestamp}.jsonl"
+        f"{output_label}-{sort}.jsonl"
 
     return output_path
 
@@ -281,6 +280,8 @@ def prepare_output_files(output_path, outputs):
     if output_path is None:
         return None, None, False, sys.stdout, None  # JSONL on stdout.
 
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S-%fZ")
+    output_path = output_path.with_stem(f"{output_path.stem}-{timestamp}")
     csv_path = output_path.with_suffix(".csv")
     if output_path.suffix.lower() == ".csv":
         csv_path = output_path

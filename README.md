@@ -43,7 +43,7 @@ With no options, the collector imports every film folder with snapshots under `s
 
 The collector reads both sorts by default. Use `--sort newest` or `--sort activity` to import one sort and `--pages` to limit the number of files per film and sort. Use `--saved-pages DIR` for a different input directory. The `--saved` option selects the default `saved-pages/` folder.
 
-In an interactive terminal, the collector writes matching timestamped `.jsonl` and `.csv` files to `output/` and prints the review count and both paths. Use `--output FILE` to choose a new filename for the pair. For example, `--output output/reviews.jsonl` writes `output/reviews.jsonl` and `output/reviews.csv`. Use `--output -`, a pipe, or redirection for JSONL on stdout.
+In an interactive terminal, the collector writes matching timestamped `.jsonl` and `.csv` files to `output/` and prints the review count and both paths. Use `--output FILE` to choose a base filename for the pair. For example, `--output output/reviews.jsonl` writes `output/reviews-<timestamp>.jsonl` and `output/reviews-<timestamp>.csv` with the same UTC timestamp. Use `--output -`, a pipe, or redirection for JSONL on stdout.
 
 The collector processes files locally in page order. It deduplicates by review URL and records both listing sources when a review appears in both sorts. The collection timestamp records when the files were parsed.
 
