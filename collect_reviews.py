@@ -302,22 +302,18 @@ def prepare_output_files(output_path, outputs):
     return output_path, csv_path, created_files, destination, csv_writer
 
 
-def main() -> int:
+def process_film_reviews(
+    output: str | None,
+    page_limit: int | None,
+    sort: str,
+    saved_pages: Path,
+    films: list[str],
+) -> tuple[Path | None, Path | None, bool, int]:
+    """Collect reviews for the selected films and return output status.
 
-    # Build the parser to define command-line options
-    parser = build_parser()
-
-    # Get args that specify (for example) the film(s),
-    # sorting method, and number of review pages to process
-    args = parser.parse_args()
-    page_limit = args.pages
-    sort = args.sort
-    saved_pages = args.saved_pages.expanduser()
-
-    films = parse_film_args(parser, args)
-
-    if page_limit is not None and page_limit < 1:
-        parser.error("--pages must be at least 1")
+    The returned tuple contains the JSONL path, CSV path, whether output files
+    were created, and the process exit code.
+    """
 
     output_path = None
     csv_path = None
@@ -331,13 +327,12 @@ def main() -> int:
                 raise RuntimeError(
                     f"No film folders with matching saved pages in {saved_pages}.")
 
-        if args.output is not None and args.output != "-":
-            output_path = Path(args.output).expanduser()
-        elif args.output is None and sys.stdout.isatty():
+        if output is not None and output != "-":
+            output_path = Path(output).expanduser()
+        elif output is None and sys.stdout.isatty():
             output_path = construct_output_filename_and_path(sort, films)
 
         with ExitStack() as outputs:
-
             output_path, csv_path, created_files, destination, csv_writer = prepare_output_files(
                 output_path, outputs)
 
@@ -358,6 +353,30 @@ def main() -> int:
         problem = str(error).partition("\n")[0] or type(error).__name__
         print(f"Collection stopped: {problem}", file=sys.stderr)
         exit_code = 1
+
+    return output_path, csv_path, created_files, exit_code
+
+
+def main() -> int:
+
+    # Build the parser to define command-line options
+    parser = build_parser()
+
+    # Get args that specify (for example) the film(s),
+    # sorting method, and number of review pages to process
+    args = parser.parse_args()
+    page_limit = args.pages
+    sort = args.sort
+    saved_pages = args.saved_pages.expanduser()
+
+    films = parse_film_args(parser, args)
+
+    if page_limit is not None and page_limit < 1:
+        parser.error("--pages must be at least 1")
+
+    output_path, csv_path, created_files, exit_code = process_film_reviews(
+        args.output, page_limit, sort, saved_pages, films
+    )
 
     if created_files:
         result = "Partial output" if exit_code else "Output"
