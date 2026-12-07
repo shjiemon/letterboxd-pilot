@@ -278,26 +278,27 @@ def construct_output_filename_and_path(sort: str, films: list[str]) -> Path:
 
 
 def prepare_output_files(output_path, outputs):
-    csv_writer = None
-    if output_path is not None:
-        csv_path = output_path.with_suffix(".csv")
-        if output_path.suffix.lower() == ".csv":
-            csv_path = output_path
-            output_path = output_path.with_suffix(".jsonl")
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        destination = outputs.enter_context(
-            output_path.open("x", encoding="utf-8"))
-        try:
-            csv_file = outputs.enter_context(
-                csv_path.open("x", encoding="utf-8", newline=""))
-        except (OSError, KeyboardInterrupt):
-            destination.close()
-            # Remove the JSONL file if opening the CSV failed.
-            output_path.unlink()
-            raise
-        created_files = True
-        csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
-        csv_writer.writeheader()
+    if output_path is None:
+        return None, None, False, sys.stdout, None  # JSONL on stdout.
+
+    csv_path = output_path.with_suffix(".csv")
+    if output_path.suffix.lower() == ".csv":
+        csv_path = output_path
+        output_path = output_path.with_suffix(".jsonl")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    destination = outputs.enter_context(
+        output_path.open("x", encoding="utf-8"))
+    try:
+        csv_file = outputs.enter_context(
+            csv_path.open("x", encoding="utf-8", newline=""))
+    except (OSError, KeyboardInterrupt):
+        destination.close()
+        # Remove the JSONL file if opening the CSV failed.
+        output_path.unlink()
+        raise
+    created_files = True
+    csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+    csv_writer.writeheader()
     return output_path, csv_path, created_files, destination, csv_writer
 
 
@@ -308,7 +309,7 @@ def main() -> int:
 
     # Get args that specify (for example) the film(s),
     # sorting method, and number of review pages to process
-    args = parser.parse_args().
+    args = parser.parse_args()
     page_limit = args.pages
     sort = args.sort
     saved_pages = args.saved_pages.expanduser()
@@ -330,14 +331,13 @@ def main() -> int:
                 raise RuntimeError(
                     f"No film folders with matching saved pages in {saved_pages}.")
 
-        if args.output != None and args.output != "-":
+        if args.output is not None and args.output != "-":
             output_path = Path(args.output).expanduser()
-        else:
+        elif args.output is None and sys.stdout.isatty():
             output_path = construct_output_filename_and_path(sort, films)
 
         with ExitStack() as outputs:
 
-            destination = sys.stdout  # Default to JSONL on stdout.
             output_path, csv_path, created_files, destination, csv_writer = prepare_output_files(
                 output_path, outputs)
 
