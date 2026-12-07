@@ -216,12 +216,14 @@ def collect(
                 continue
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
-            if sort != "both":                
-                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
+            if sort != "both":
+                # pyright: ignore[reportArgumentType]
+                write_review(review, destination, csv_writer)
     finally:
         if sort == "both":
             for review in by_url.values():
-                write_review(review, destination, csv_writer) # pyright: ignore[reportArgumentType]
+                # pyright: ignore[reportArgumentType]
+                write_review(review, destination, csv_writer)
         print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
 
 
@@ -249,22 +251,70 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def parse_film_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> list[str]:
+    """Create a list of films using the film(s) command line argument"""
+    films = []
+    if args.films is not None:
+        films = list(dict.fromkeys(
+            slug.strip() for slug in args.films.split(",")
+        ))
+    elif args.film is not None:
+        films = [args.film.strip()]
+    for film in films:
+        # check if supplied film slugs are formatted correctly
+        if not FILM_SLUG_REGEX.fullmatch(film):
+            parser.error(f"Invalid Letterboxd film slug: {film!r}")
+    return films
+
+
+def construct_output_filename_and_path(sort: str, films: list[str]) -> Path:
+    """Construct the timestamped JSONL output path for the selected films."""
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    output_label = films[0] if len(films) == 1 else "films"
+    output_path = Path("output") / \
+        f"{output_label}-{sort}-{timestamp}.jsonl"
+
+    return output_path
+
+
+def prepare_output_files(output_path, outputs):
+    csv_writer = None
+    if output_path is not None:
+        csv_path = output_path.with_suffix(".csv")
+        if output_path.suffix.lower() == ".csv":
+            csv_path = output_path
+            output_path = output_path.with_suffix(".jsonl")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        destination = outputs.enter_context(
+            output_path.open("x", encoding="utf-8"))
+        try:
+            csv_file = outputs.enter_context(
+                csv_path.open("x", encoding="utf-8", newline=""))
+        except (OSError, KeyboardInterrupt):
+            destination.close()
+            # Remove the JSONL file if opening the CSV failed.
+            output_path.unlink()
+            raise
+        created_files = True
+        csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+        csv_writer.writeheader()
+    return output_path, csv_path, created_files, destination, csv_writer
+
+
 def main() -> int:
+
+    # Build the parser to define command-line options
     parser = build_parser()
-    args = parser.parse_args()
+
+    # Get args that specify (for example) the film(s),
+    # sorting method, and number of review pages to process
+    args = parser.parse_args().
     page_limit = args.pages
     sort = args.sort
     saved_pages = args.saved_pages.expanduser()
 
-    films = []
-    if args.films is not None:
-        films = list(dict.fromkeys(slug.strip()
-                     for slug in args.films.split(",")))
-    elif args.film is not None:
-        films = [args.film.strip()]
-    for film in films:
-        if not FILM_SLUG_REGEX.fullmatch(film):
-            parser.error(f"Invalid Letterboxd film slug: {film!r}")
+    films = parse_film_args(parser, args)
+
     if page_limit is not None and page_limit < 1:
         parser.error("--pages must be at least 1")
 
@@ -272,6 +322,7 @@ def main() -> int:
     csv_path = None
     created_files = False
     exit_code = 0
+
     try:
         if not films:
             films = discover_saved_films(saved_pages, sort)
@@ -279,41 +330,27 @@ def main() -> int:
                 raise RuntimeError(
                     f"No film folders with matching saved pages in {saved_pages}.")
 
-        if args.output is None and sys.stdout.isatty():
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            output_label = films[0] if len(films) == 1 else "films"
-            output_path = Path("output") / \
-                f"{output_label}-{sort}-{timestamp}.jsonl"
-        elif args.output not in (None, "-"):
+        if args.output != None and args.output != "-":
             output_path = Path(args.output).expanduser()
+        else:
+            output_path = construct_output_filename_and_path(sort, films)
 
         with ExitStack() as outputs:
+
             destination = sys.stdout  # Default to JSONL on stdout.
-            csv_writer = None
-            if output_path is not None:
-                csv_path = output_path.with_suffix(".csv")
-                if output_path.suffix.lower() == ".csv":
-                    csv_path = output_path
-                    output_path = output_path.with_suffix(".jsonl")
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                destination = outputs.enter_context(
-                    output_path.open("x", encoding="utf-8"))
-                try:
-                    csv_file = outputs.enter_context(
-                        csv_path.open("x", encoding="utf-8", newline=""))
-                except (OSError, KeyboardInterrupt):
-                    destination.close()
-                    output_path.unlink()  # Remove the JSONL file if opening the CSV failed.
-                    raise
-                created_files = True
-                csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
-                csv_writer.writeheader()
+            output_path, csv_path, created_files, destination, csv_writer = prepare_output_files(
+                output_path, outputs)
 
             for index, film in enumerate(films, start=1):
                 if len(films) > 1:
                     print(f"{film} ({index}/{len(films)})", file=sys.stderr)
-                collect(film, page_limit, sort, destination,
-                        saved_pages, csv_writer)
+                collect(film,
+                        page_limit,
+                        sort,
+                        destination,
+                        saved_pages,
+                        csv_writer
+                        )
     except KeyboardInterrupt:
         print("Collection cancelled.", file=sys.stderr)
         exit_code = 130
@@ -326,6 +363,7 @@ def main() -> int:
         result = "Partial output" if exit_code else "Output"
         print(f"{result} (JSONL): {output_path}", file=sys.stderr)
         print(f"{result} (CSV): {csv_path}", file=sys.stderr)
+
     return exit_code
 
 
