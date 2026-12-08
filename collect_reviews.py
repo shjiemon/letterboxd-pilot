@@ -198,7 +198,7 @@ def collect(
     saved_pages: Path = DEFAULT_SAVED_PAGES,
     csv_writer: csv.DictWriter | None = None,
 ) -> None:
-    """Write distinct reviews for a film to the requested outputs.
+    """Write collected reviews for a film to the requested outputs.
 
     Apply the page limit to each requested sort and record the first
     listing where each sort surfaced the review. Report progress to stderr.
@@ -217,14 +217,12 @@ def collect(
             review["listing_sources"] = {listing_sort: listing_url}
             by_url[review_url] = review
             if sort != "both":
-                # pyright: ignore[reportArgumentType]
-                write_review(review, destination, csv_writer)
+                write_review(review, destination, csv_writer)  # pyright: ignore[reportArgumentType]
     finally:
         if sort == "both":
             for review in by_url.values():
-                # pyright: ignore[reportArgumentType]
-                write_review(review, destination, csv_writer)
-        print(f"Collected {len(by_url)} distinct reviews.", file=sys.stderr)
+                write_review(review, destination, csv_writer)  # pyright: ignore[reportArgumentType]
+        print(f"Collected {len(by_url)} reviews.", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
